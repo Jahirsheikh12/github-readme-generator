@@ -1,11 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import {
+  badRequestResponse,
+  handleGithubApiError,
+  parseErrorMessage,
+  parseJsonBody,
+  rateLimitResponse,
+  unauthorizedResponse,
+} from "@/lib/api-response";
 import { assertSameOrigin, enforceApiRateLimit } from "@/lib/api-security";
 import { getConvexClient } from "@/lib/convex-client";
 import { convexFunctions } from "@/lib/convex-functions";
 import { decryptAccessToken } from "@/lib/crypto";
 import { getAuthenticatedUserContext } from "@/lib/current-user";
-import { GithubApiError, publishReadmeSync } from "@/lib/github";
+import { publishReadmeSync } from "@/lib/github";
 import type { SyncTarget } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
@@ -16,26 +24,18 @@ export async function POST(request: NextRequest) {
 
     const rateLimit = enforceApiRateLimit(request, "publish", 10, 60_000);
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(Math.ceil(rateLimit.retryAfterMs / 1000)),
-          },
-        },
-      );
+      return rateLimitResponse(rateLimit.retryAfterMs);
     }
 
     context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
-    const payload = (await request.json().catch(() => ({}))) as {
+    const payload = await parseJsonBody<{
       markdown?: string;
       target?: SyncTarget;
-    };
+    }>(request, {});
 
     const markdownFromPayload =
       typeof payload.markdown === "string" ? payload.markdown.trim() : "";
@@ -48,10 +48,7 @@ export async function POST(request: NextRequest) {
     const markdown = markdownFromPayload || (profile?.lastGeneratedMd as string | undefined);
 
     if (!markdown) {
-      return NextResponse.json(
-        { error: "No README content to publish. Generate first." },
-        { status: 400 },
-      );
+      return badRequestResponse("No README content to publish. Generate first.");
     }
 
     const token = decryptAccessToken(context.user.accessTokenEnc as string);
@@ -83,26 +80,16 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (context?.user) {
       const convex = getConvexClient();
-      await convex.mutation(convexFunctions.publishLogs.create, {
-        userId: context.user._id,
-        status: "failed",
-        error: error instanceof Error ? error.message : "Unknown publish error",
-        mode: "direct",
-      });
+      await convex
+        .mutation(convexFunctions.publishLogs.create, {
+          userId: context.user._id,
+          status: "failed",
+          error: parseErrorMessage(error, "Unknown publish error"),
+          mode: "direct",
+        })
+        .catch(() => undefined);
     }
 
-    if (error instanceof GithubApiError) {
-      return NextResponse.json(
-        { error: `GitHub publish failed: ${error.message}` },
-        { status: error.status },
-      );
-    }
-
-    return NextResponse.json(
-      {
-        error: error instanceof Error ? error.message : "Unexpected publish error",
-      },
-      { status: 500 },
-    );
+    return handleGithubApiError(error, "GitHub publish failed", "Unexpected publish error");
   }
 }

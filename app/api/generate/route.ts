@@ -1,12 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import {
+  handleGithubApiError,
+  parseJsonBody,
+  rateLimitResponse,
+  unauthorizedResponse,
+} from "@/lib/api-response";
 import { assertSameOrigin, enforceApiRateLimit } from "@/lib/api-security";
 import { getConvexClient } from "@/lib/convex-client";
 import { convexFunctions } from "@/lib/convex-functions";
 import { decryptAccessToken } from "@/lib/crypto";
 import { getAuthenticatedUserContext } from "@/lib/current-user";
-import { GithubApiError, fetchGithubFacts } from "@/lib/github";
-import { createDefaultBlocks, scoreReadme, type ReadmeStyle, renderMarkdown } from "@/lib/readme";
+import { fetchGithubFacts } from "@/lib/github";
+import {
+  normalizePersonaMode,
+  normalizeReadmeStyle,
+  normalizeReadmeTheme,
+  normalizeRepoSummaryMode,
+  type ReadmeStyle,
+} from "@/lib/readme-preferences";
+import { createDefaultBlocks, scoreReadme, renderMarkdown } from "@/lib/readme";
 import type {
   AssetLibraryItem,
   BrandKit,
@@ -27,23 +40,15 @@ export async function POST(request: NextRequest) {
 
     const rateLimit = enforceApiRateLimit(request, "generate", 20, 60_000);
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(Math.ceil(rateLimit.retryAfterMs / 1000)),
-          },
-        },
-      );
+      return rateLimitResponse(rateLimit.retryAfterMs);
     }
 
     const context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
-    const payload = (await request.json().catch(() => ({}))) as {
+    const payload = await parseJsonBody<{
       selectedStyle?: ReadmeStyle;
       personaMode?: PersonaMode;
       theme?: ReadmeTheme;
@@ -56,37 +61,18 @@ export async function POST(request: NextRequest) {
       repoSummaryMode?: RepoSummaryMode;
       variants?: ReadmeVariant[];
       assets?: AssetLibraryItem[];
-    };
+    }>(request, {});
 
-    const selectedStyle =
-      payload.selectedStyle === "default" ||
-      payload.selectedStyle === "minimal" ||
-      payload.selectedStyle === "detailed"
-        ? payload.selectedStyle
-        : "default";
-    const personaMode: PersonaMode =
-      payload.personaMode === "recruiter" ? "recruiter" : "developer";
-    const theme: ReadmeTheme =
-      payload.theme === "aiBuilder" ||
-      payload.theme === "frontend" ||
-      payload.theme === "devrel" ||
-      payload.theme === "founder" ||
-      payload.theme === "engineer"
-        ? payload.theme
-        : "engineer";
+    const selectedStyle = normalizeReadmeStyle(payload.selectedStyle);
+    const personaMode = normalizePersonaMode(payload.personaMode);
+    const theme = normalizeReadmeTheme(payload.theme);
     const brandKit = payload.brandKit;
     const syncTarget = payload.syncTarget;
     const refreshSchedule = payload.refreshSchedule;
     const onboarding = payload.onboarding;
     const designTokens = payload.designTokens;
     const layoutOptions = payload.layoutOptions;
-    const repoSummaryMode: RepoSummaryMode =
-      payload.repoSummaryMode === "business" ||
-      payload.repoSummaryMode === "simple" ||
-      payload.repoSummaryMode === "recruiter" ||
-      payload.repoSummaryMode === "technical"
-        ? payload.repoSummaryMode
-        : "technical";
+    const repoSummaryMode = normalizeRepoSummaryMode(payload.repoSummaryMode);
     const variants = payload.variants ?? [];
     const assets = payload.assets ?? [];
 
@@ -148,18 +134,6 @@ export async function POST(request: NextRequest) {
       generatedAt: Date.now(),
     });
   } catch (error) {
-    if (error instanceof GithubApiError) {
-      return NextResponse.json(
-        { error: `GitHub request failed: ${error.message}` },
-        { status: error.status },
-      );
-    }
-
-    return NextResponse.json(
-      {
-        error: error instanceof Error ? error.message : "Unexpected error",
-      },
-      { status: 500 },
-    );
+    return handleGithubApiError(error, "GitHub request failed", "Unexpected error");
   }
 }

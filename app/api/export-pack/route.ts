@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import {
+  badRequestResponse,
+  handleApiError,
+  parseJsonBody,
+  rateLimitResponse,
+  unauthorizedResponse,
+} from "@/lib/api-response";
 import { assertSameOrigin, enforceApiRateLimit } from "@/lib/api-security";
 import { getConvexClient } from "@/lib/convex-client";
 import { convexFunctions } from "@/lib/convex-functions";
 import { getAuthenticatedUserContext } from "@/lib/current-user";
+import { normalizePersonaMode } from "@/lib/readme-preferences";
 import { buildExportPack } from "@/lib/readme";
 import type { GithubFacts, PersonaMode } from "@/lib/types";
 
@@ -13,27 +21,19 @@ export async function POST(request: NextRequest) {
 
     const rateLimit = enforceApiRateLimit(request, "export-pack", 20, 60_000);
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(Math.ceil(rateLimit.retryAfterMs / 1000)),
-          },
-        },
-      );
+      return rateLimitResponse(rateLimit.retryAfterMs);
     }
 
     const context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
-    const payload = (await request.json().catch(() => ({}))) as {
+    const payload = await parseJsonBody<{
       markdown?: string;
       personaMode?: PersonaMode;
       facts?: GithubFacts;
-    };
+    }>(request, {});
 
     const convex = getConvexClient();
     const [profile, latestGeneration] = await Promise.all([
@@ -46,25 +46,17 @@ export async function POST(request: NextRequest) {
       (profile?.lastGeneratedMd as string | undefined) ||
       (latestGeneration?.generatedMd as string | undefined);
     const facts = payload.facts ?? (latestGeneration?.facts as GithubFacts | undefined);
-    const personaMode =
-      payload.personaMode === "recruiter" ||
-      profile?.personaMode === "recruiter"
-        ? "recruiter"
-        : "developer";
+    const personaMode = normalizePersonaMode(
+      payload.personaMode ?? profile?.personaMode,
+    );
 
     if (!markdown || !facts) {
-      return NextResponse.json(
-        { error: "Missing README markdown or GitHub facts. Generate first." },
-        { status: 400 },
-      );
+      return badRequestResponse("Missing README markdown or GitHub facts. Generate first.");
     }
 
     const pack = buildExportPack(facts, markdown, personaMode);
     return NextResponse.json({ pack });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unexpected export error" },
-      { status: 500 },
-    );
+    return handleApiError(error, "Unexpected export error");
   }
 }

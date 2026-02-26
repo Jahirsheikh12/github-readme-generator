@@ -1,10 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import {
+  badRequestResponse,
+  handleApiError,
+  parseJsonBody,
+  rateLimitResponse,
+  unauthorizedResponse,
+} from "@/lib/api-response";
 import { assertSameOrigin, enforceApiRateLimit } from "@/lib/api-security";
 import { getConvexClient } from "@/lib/convex-client";
 import { convexFunctions } from "@/lib/convex-functions";
 import { getAuthenticatedUserContext } from "@/lib/current-user";
-import { scoreReadme, type ReadmeStyle, renderMarkdown } from "@/lib/readme";
+import {
+  normalizePersonaMode,
+  normalizeReadmeStyle,
+  normalizeReadmeTheme,
+  normalizeRepoSummaryMode,
+  type ReadmeStyle,
+} from "@/lib/readme-preferences";
+import { scoreReadme, renderMarkdown } from "@/lib/readme";
 import type {
   AssetLibraryItem,
   BrandKit,
@@ -54,23 +68,15 @@ export async function PATCH(request: NextRequest) {
 
     const rateLimit = enforceApiRateLimit(request, "blocks", 40, 60_000);
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(Math.ceil(rateLimit.retryAfterMs / 1000)),
-          },
-        },
-      );
+      return rateLimitResponse(rateLimit.retryAfterMs);
     }
 
     const context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
-    const payload = (await request.json().catch(() => null)) as {
+    const payload = await parseJsonBody<{
       blocks?: unknown;
       selectedStyle?: ReadmeStyle;
       facts?: GithubFacts;
@@ -87,36 +93,17 @@ export async function PATCH(request: NextRequest) {
       assets?: AssetLibraryItem[];
       versionLabel?: string;
       versionTags?: string[];
-    } | null;
+    } | null>(request, null);
 
     if (!payload?.blocks) {
-      return NextResponse.json({ error: "Missing blocks payload" }, { status: 400 });
+      return badRequestResponse("Missing blocks payload");
     }
 
     const blocks = normalizeBlocks(payload.blocks);
-    const selectedStyle =
-      payload.selectedStyle === "minimal" ||
-      payload.selectedStyle === "detailed" ||
-      payload.selectedStyle === "default"
-        ? payload.selectedStyle
-        : "default";
-    const personaMode: PersonaMode =
-      payload.personaMode === "recruiter" ? "recruiter" : "developer";
-    const theme: ReadmeTheme =
-      payload.theme === "aiBuilder" ||
-      payload.theme === "frontend" ||
-      payload.theme === "devrel" ||
-      payload.theme === "founder" ||
-      payload.theme === "engineer"
-        ? payload.theme
-        : "engineer";
-    const repoSummaryMode: RepoSummaryMode =
-      payload.repoSummaryMode === "business" ||
-      payload.repoSummaryMode === "simple" ||
-      payload.repoSummaryMode === "recruiter" ||
-      payload.repoSummaryMode === "technical"
-        ? payload.repoSummaryMode
-        : "technical";
+    const selectedStyle = normalizeReadmeStyle(payload.selectedStyle);
+    const personaMode = normalizePersonaMode(payload.personaMode);
+    const theme = normalizeReadmeTheme(payload.theme);
+    const repoSummaryMode = normalizeRepoSummaryMode(payload.repoSummaryMode);
 
     const convex = getConvexClient();
     const latestGeneration = await convex.query(convexFunctions.generations.latestByUserId, {
@@ -125,10 +112,7 @@ export async function PATCH(request: NextRequest) {
 
     const facts = payload.facts ?? (latestGeneration?.facts as GithubFacts | undefined);
     if (!facts) {
-      return NextResponse.json(
-        { error: "No GitHub facts available. Generate README first." },
-        { status: 400 },
-      );
+      return badRequestResponse("No GitHub facts available. Generate README first.");
     }
 
     const markdown = renderMarkdown(blocks, {
@@ -175,11 +159,6 @@ export async function PATCH(request: NextRequest) {
       savedAt: Date.now(),
     });
   } catch (error) {
-    return NextResponse.json(
-      {
-        error: error instanceof Error ? error.message : "Unexpected error",
-      },
-      { status: 500 },
-    );
+    return handleApiError(error, "Unexpected error");
   }
 }

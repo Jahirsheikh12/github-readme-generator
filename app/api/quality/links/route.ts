@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import {
+  handleApiError,
+  parseJsonBody,
+  rateLimitResponse,
+  unauthorizedResponse,
+} from "@/lib/api-response";
 import { assertSameOrigin, enforceApiRateLimit } from "@/lib/api-security";
 import { getAuthenticatedUserContext } from "@/lib/current-user";
 import { extractMarkdownLinks } from "@/lib/readme";
@@ -40,23 +46,15 @@ export async function POST(request: NextRequest) {
 
     const rateLimit = enforceApiRateLimit(request, "link-check", 12, 60_000);
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(Math.ceil(rateLimit.retryAfterMs / 1000)),
-          },
-        },
-      );
+      return rateLimitResponse(rateLimit.retryAfterMs);
     }
 
     const context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
-    const payload = (await request.json().catch(() => ({}))) as { markdown?: string };
+    const payload = await parseJsonBody<{ markdown?: string }>(request, {});
     const markdown = typeof payload.markdown === "string" ? payload.markdown : "";
     const links = extractMarkdownLinks(markdown).slice(0, 20);
     const statuses = await Promise.all(links.map((link) => checkLink(link)));
@@ -68,9 +66,6 @@ export async function POST(request: NextRequest) {
       statuses,
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unexpected link check error" },
-      { status: 500 },
-    );
+    return handleApiError(error, "Unexpected link check error");
   }
 }

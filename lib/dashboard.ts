@@ -9,20 +9,23 @@ import type {
   ConvexUserDoc,
 } from "@/lib/convex-docs";
 import { convexFunctions } from "@/lib/convex-functions";
+import {
+  normalizePersonaMode,
+  normalizeReadmeStyle,
+  normalizeReadmeTheme,
+  normalizeRepoSummaryMode,
+} from "@/lib/readme-preferences";
 import type {
   AssetLibraryItem,
   BrandKit,
   GenerationSnapshot,
   LayoutOptions,
   OnboardingProfile,
-  PersonaMode,
   PublishSnapshot,
-  RepoSummaryMode,
   ShareSnapshot,
   RefreshSchedule,
   ReadmeBlock,
   ReadmeVariant,
-  ReadmeTheme,
   SyncTarget,
   ThemeDesigner,
 } from "@/lib/types";
@@ -97,17 +100,16 @@ export async function getDashboardData(githubId: string) {
     latestFacts: typedLatestGeneration?.facts ?? null,
     profile: typedProfile
       ? {
-          selectedStyle: typedProfile.selectedStyle,
-          personaMode: (typedProfile.personaMode as PersonaMode | undefined) ?? "developer",
-          theme: (typedProfile.theme as ReadmeTheme | undefined) ?? "engineer",
+          selectedStyle: normalizeReadmeStyle(typedProfile.selectedStyle),
+          personaMode: normalizePersonaMode(typedProfile.personaMode),
+          theme: normalizeReadmeTheme(typedProfile.theme),
           brandKit: (typedProfile.brandKit as BrandKit | undefined) ?? null,
           syncTarget: (typedProfile.syncTarget as SyncTarget | undefined) ?? null,
           refreshSchedule: (typedProfile.refreshSchedule as RefreshSchedule | undefined) ?? null,
           onboarding: (typedProfile.onboarding as OnboardingProfile | undefined) ?? null,
           designTokens: (typedProfile.designTokens as ThemeDesigner | undefined) ?? null,
           layoutOptions: (typedProfile.layoutOptions as LayoutOptions | undefined) ?? null,
-          repoSummaryMode:
-            (typedProfile.repoSummaryMode as RepoSummaryMode | undefined) ?? "technical",
+          repoSummaryMode: normalizeRepoSummaryMode(typedProfile.repoSummaryMode),
           variants: (typedProfile.variants as ReadmeVariant[] | undefined) ?? [],
           assets: (typedProfile.assets as AssetLibraryItem[] | undefined) ?? [],
           blocks: typedProfile.blocks as ReadmeBlock[],

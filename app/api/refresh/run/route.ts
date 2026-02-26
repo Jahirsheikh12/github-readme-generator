@@ -1,23 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { parseErrorMessage, unauthorizedResponse } from "@/lib/api-response";
 import { getConvexClient } from "@/lib/convex-client";
 import { convexFunctions } from "@/lib/convex-functions";
 import { decryptAccessToken } from "@/lib/crypto";
 import { fetchGithubFacts, publishReadmeSync } from "@/lib/github";
 import {
+  normalizePersonaMode,
+  normalizeReadmeStyle,
+  normalizeReadmeTheme,
+  normalizeRepoSummaryMode,
+} from "@/lib/readme-preferences";
+import {
   computeNextScheduleRun,
   createDefaultBlocks,
   renderMarkdown,
   scoreReadme,
-  type ReadmeStyle,
 } from "@/lib/readme";
 import type {
   AssetLibraryItem,
   BrandKit,
   LayoutOptions,
   OnboardingProfile,
-  PersonaMode,
-  ReadmeTheme,
   ReadmeVariant,
   RefreshSchedule,
   RepoSummaryMode,
@@ -72,22 +76,10 @@ async function runRefresh() {
       }
 
       const token = decryptAccessToken(user.accessTokenEnc as string);
-      const personaMode: PersonaMode =
-        profile.personaMode === "recruiter" ? "recruiter" : "developer";
-      const theme: ReadmeTheme =
-        profile.theme === "aiBuilder" ||
-        profile.theme === "frontend" ||
-        profile.theme === "devrel" ||
-        profile.theme === "founder" ||
-        profile.theme === "engineer"
-          ? profile.theme
-          : "engineer";
-      const selectedStyle: ReadmeStyle =
-        profile.selectedStyle === "minimal" ||
-        profile.selectedStyle === "detailed" ||
-        profile.selectedStyle === "default"
-          ? profile.selectedStyle
-          : "default";
+      const personaMode = normalizePersonaMode(profile.personaMode);
+      const theme = normalizeReadmeTheme(profile.theme);
+      const selectedStyle = normalizeReadmeStyle(profile.selectedStyle);
+      const repoSummaryMode = normalizeRepoSummaryMode(profile.repoSummaryMode);
       const schedule = profile.refreshSchedule;
       if (!schedule) {
         continue;
@@ -101,7 +93,7 @@ async function runRefresh() {
         onboarding: profile.onboarding,
         designTokens: profile.designTokens,
         layoutOptions: profile.layoutOptions,
-        repoSummaryMode: profile.repoSummaryMode,
+        repoSummaryMode,
       });
       const markdown = renderMarkdown(blocks, {
         designTokens: profile.designTokens,
@@ -125,7 +117,7 @@ async function runRefresh() {
         onboarding: profile.onboarding,
         designTokens: profile.designTokens,
         layoutOptions: profile.layoutOptions,
-        repoSummaryMode: profile.repoSummaryMode,
+        repoSummaryMode,
         variants: profile.variants,
         assets: profile.assets,
         blocks,
@@ -165,7 +157,7 @@ async function runRefresh() {
     } catch (error) {
       failures.push({
         userId: String(profile.userId),
-        error: error instanceof Error ? error.message : "Unknown refresh failure",
+        error: parseErrorMessage(error, "Unknown refresh failure"),
       });
     }
   }
@@ -180,14 +172,14 @@ async function runRefresh() {
 
 export async function POST(request: NextRequest) {
   if (!isAuthorized(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return unauthorizedResponse();
   }
   return runRefresh();
 }
 
 export async function GET(request: NextRequest) {
   if (!isAuthorized(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return unauthorizedResponse();
   }
   return runRefresh();
 }

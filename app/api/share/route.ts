@@ -1,6 +1,13 @@
 import { randomBytes } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 
+import {
+  badRequestResponse,
+  handleApiError,
+  parseJsonBody,
+  rateLimitResponse,
+  unauthorizedResponse,
+} from "@/lib/api-response";
 import { assertSameOrigin, enforceApiRateLimit } from "@/lib/api-security";
 import { getConvexClient } from "@/lib/convex-client";
 import { convexFunctions } from "@/lib/convex-functions";
@@ -10,9 +17,14 @@ export async function GET(request: NextRequest) {
   try {
     assertSameOrigin(request);
 
+    const rateLimit = enforceApiRateLimit(request, "share-list", 30, 60_000);
+    if (!rateLimit.allowed) {
+      return rateLimitResponse(rateLimit.retryAfterMs);
+    }
+
     const context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
     const convex = getConvexClient();
@@ -22,10 +34,7 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.json({ shares });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unexpected share fetch error" },
-      { status: 500 },
-    );
+    return handleApiError(error, "Unexpected share fetch error");
   }
 }
 
@@ -34,30 +43,22 @@ export async function POST(request: NextRequest) {
     assertSameOrigin(request);
     const rateLimit = enforceApiRateLimit(request, "share", 15, 60_000);
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(Math.ceil(rateLimit.retryAfterMs / 1000)),
-          },
-        },
-      );
+      return rateLimitResponse(rateLimit.retryAfterMs);
     }
 
     const context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
-    const payload = (await request.json().catch(() => ({}))) as {
+    const payload = await parseJsonBody<{
       title?: string;
       markdown?: string;
-    };
+    }>(request, {});
     const title = (payload.title ?? "README Draft").trim() || "README Draft";
     const markdown = (payload.markdown ?? "").trim();
     if (!markdown) {
-      return NextResponse.json({ error: "Missing markdown payload." }, { status: 400 });
+      return badRequestResponse("Missing markdown payload.");
     }
 
     const token = randomBytes(12).toString("hex");
@@ -75,9 +76,6 @@ export async function POST(request: NextRequest) {
       createdAt: Date.now(),
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unexpected share creation error" },
-      { status: 500 },
-    );
+    return handleApiError(error, "Unexpected share creation error");
   }
 }

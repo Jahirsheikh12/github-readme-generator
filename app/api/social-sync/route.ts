@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import {
+  badRequestResponse,
+  handleApiError,
+  parseJsonBody,
+  rateLimitResponse,
+  unauthorizedResponse,
+} from "@/lib/api-response";
 import { assertSameOrigin, enforceApiRateLimit } from "@/lib/api-security";
 import { getConvexClient } from "@/lib/convex-client";
 import { convexFunctions } from "@/lib/convex-functions";
 import { getAuthenticatedUserContext } from "@/lib/current-user";
+import { normalizePersonaMode } from "@/lib/readme-preferences";
 import { buildSocialSyncPack } from "@/lib/readme";
 import type { GithubFacts, PersonaMode } from "@/lib/types";
 
@@ -12,26 +20,18 @@ export async function POST(request: NextRequest) {
     assertSameOrigin(request);
     const rateLimit = enforceApiRateLimit(request, "social-sync", 20, 60_000);
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(Math.ceil(rateLimit.retryAfterMs / 1000)),
-          },
-        },
-      );
+      return rateLimitResponse(rateLimit.retryAfterMs);
     }
 
     const context = await getAuthenticatedUserContext();
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return unauthorizedResponse();
     }
 
-    const payload = (await request.json().catch(() => ({}))) as {
+    const payload = await parseJsonBody<{
       facts?: GithubFacts;
       personaMode?: PersonaMode;
-    };
+    }>(request, {});
 
     const convex = getConvexClient();
     const [profile, latestGeneration] = await Promise.all([
@@ -41,24 +41,15 @@ export async function POST(request: NextRequest) {
 
     const facts = payload.facts ?? (latestGeneration?.facts as GithubFacts | undefined);
     if (!facts) {
-      return NextResponse.json(
-        { error: "Missing GitHub facts. Generate README first." },
-        { status: 400 },
-      );
+      return badRequestResponse("Missing GitHub facts. Generate README first.");
     }
 
-    const personaMode: PersonaMode =
-      payload.personaMode === "recruiter" || profile?.personaMode === "recruiter"
-        ? "recruiter"
-        : "developer";
+    const personaMode = normalizePersonaMode(payload.personaMode ?? profile?.personaMode);
 
     return NextResponse.json({
       pack: buildSocialSyncPack(facts, personaMode),
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unexpected social sync error" },
-      { status: 500 },
-    );
+    return handleApiError(error, "Unexpected social sync error");
   }
 }

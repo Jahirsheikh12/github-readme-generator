@@ -1,4 +1,11 @@
 import { getConfiguredPublicBaseUrl } from "@/lib/app-url";
+import {
+  DEFAULT_BRAND_KIT,
+  DEFAULT_LAYOUT_OPTIONS,
+  DEFAULT_ONBOARDING_PROFILE,
+  DEFAULT_THEME_DESIGNER,
+  type ReadmeStyle,
+} from "@/lib/readme-preferences";
 import type {
   AssetLibraryItem,
   BrandKit,
@@ -18,7 +25,7 @@ import type {
   RefreshSchedule,
 } from "@/lib/types";
 
-export type ReadmeStyle = "default" | "minimal" | "detailed";
+export type { ReadmeStyle } from "@/lib/readme-preferences";
 
 export type ReadmeEngineOptions = {
   personaMode?: PersonaMode;
@@ -58,30 +65,6 @@ const THEME_META: Record<ReadmeTheme, { heading: string; accent: string; tone: s
   frontend: { heading: "Frontend", accent: "f59e0b", tone: "pixel-precise UI systems" },
   devrel: { heading: "DevRel", accent: "2563eb", tone: "developer education and advocacy" },
   founder: { heading: "Founder", accent: "dc2626", tone: "high-velocity product execution" },
-};
-
-const DEFAULT_BRAND_KIT: BrandKit = {
-  accentColor: "#16a34a",
-  fontFamily: "JetBrains Mono",
-};
-
-const DEFAULT_DESIGN_TOKENS: ThemeDesigner = {
-  spacing: 2,
-  headingStyle: "classic",
-  badgeStyle: "flat",
-  dividerStyle: "none",
-  cardStyle: "compact",
-};
-
-const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
-  mode: "single",
-  statsAside: false,
-};
-
-const DEFAULT_ONBOARDING: OnboardingProfile = {
-  goal: "Showcase my best work and technical depth.",
-  tone: "professional",
-  audience: "developers",
 };
 
 const TEMPLATE_PRESETS: TemplatePreset[] = [
@@ -193,9 +176,9 @@ function normalizeOptions(options?: ReadmeEngineOptions) {
     personaMode: options?.personaMode ?? "developer",
     theme: options?.theme ?? "engineer",
     brandKit: options?.brandKit ?? DEFAULT_BRAND_KIT,
-    designTokens: options?.designTokens ?? DEFAULT_DESIGN_TOKENS,
+    designTokens: options?.designTokens ?? DEFAULT_THEME_DESIGNER,
     layoutOptions: options?.layoutOptions ?? DEFAULT_LAYOUT_OPTIONS,
-    onboarding: options?.onboarding ?? DEFAULT_ONBOARDING,
+    onboarding: options?.onboarding ?? DEFAULT_ONBOARDING_PROFILE,
     repoSummaryMode: options?.repoSummaryMode ?? "technical",
   };
 }
@@ -289,7 +272,7 @@ export function generateSmartBadges(
   facts: GithubFacts,
   theme: ReadmeTheme,
   personaMode: PersonaMode,
-  designTokens: ThemeDesigner = DEFAULT_DESIGN_TOKENS,
+  designTokens: ThemeDesigner = DEFAULT_THEME_DESIGNER,
 ) {
   const badges = [
     buildBadgeMarkdown("Profile", THEME_META[theme].heading, THEME_META[theme].accent, designTokens),
@@ -517,7 +500,7 @@ export function renderMarkdown(
     layoutOptions?: LayoutOptions | null;
   },
 ) {
-  const normalizedTokens = options?.designTokens ?? DEFAULT_DESIGN_TOKENS;
+  const normalizedTokens = options?.designTokens ?? DEFAULT_THEME_DESIGNER;
   const layout = options?.layoutOptions ?? DEFAULT_LAYOUT_OPTIONS;
   const enabledBlocks = blocks.filter((block) => block.enabled);
   let enabled = enabledBlocks.map((block) => block.content.trim()).filter(Boolean);
